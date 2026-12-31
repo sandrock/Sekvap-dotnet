@@ -849,7 +849,7 @@ namespace SrkSekvap.Tests
                 var source = new Dictionary<string, string>();
                 source.Add("Value", "Hello");
                 var target = new SekvapLanguage();
-                var result = target.Serialize(source.AsEnumerable());
+                var result = target.Serialize(Iterate(source));
                 Assert.NotNull(result);
                 Assert.Equal("Hello", result);
             }
@@ -861,7 +861,7 @@ namespace SrkSekvap.Tests
                 source.Add("Value", "Hello");
                 source.Add("Foo", "Bar");
                 var target = new SekvapLanguage();
-                var result = target.Serialize(source.AsEnumerable());
+                var result = target.Serialize(Iterate(source));
                 Assert.NotNull(result);
                 Assert.Equal("Hello;Foo=Bar", result);
             }
@@ -874,9 +874,94 @@ namespace SrkSekvap.Tests
                 source.Add(new KeyValuePair<string, string>("Foo", "Bar"));
                 source.Add(new KeyValuePair<string, string>("Value", "Yop"));
                 var target = new SekvapLanguage();
-                var result = target.Serialize(source.AsEnumerable());
+                var result = target.Serialize(Iterate(source));
                 Assert.NotNull(result);
                 Assert.Equal("Hello;Foo=Bar;Value=Yop", result);
+            }
+
+            [Theory]
+            [InlineData("", false, "")]
+            [InlineData(null, false, "")]
+            [InlineData("  ", false, "  ")]
+            [InlineData("a=b", false, @"a\=b")]
+            [InlineData(@"a\=b", false, @"a\\=b")]
+            [InlineData("a;b", false, @"a\;b")]
+            [InlineData("a=b;c", false, @"a\=b\;c")]
+            [InlineData(@"a\", true, @"a\")]
+            [InlineData("a;b", true, "a;;b")]
+            [InlineData("a=b", true, "Value=a=b")]
+            public void LeadingValue_RoundTrips(string? value, bool selfEscape, string heading)
+            {
+                var source = new[]
+                {
+                    new KeyValuePair<string, string>("Value", value!),
+                    new KeyValuePair<string, string>("Foo", "Bar"),
+                };
+                var target = new SekvapLanguage { AllowSelfEscape = selfEscape };
+                var result = target.Serialize(Iterate(source));
+
+                Assert.Equal(heading + ";Foo=Bar", result);
+                var parsed = target.Parse(result);
+                Assert.Equal(2, parsed.Count);
+                Assert.Equal("Value", parsed[0].Key);
+                Assert.Equal(value ?? string.Empty, parsed[0].Value);
+                Assert.Equal(source[1], parsed[1]);
+            }
+
+            [Theory]
+            [InlineData(@"a\", false, @"a\\")]
+            [InlineData(@"a\\", false, @"a\\\")]
+            [InlineData("a;", true, "a;;")]
+            public void OnlyValue_TrailingEscapeRoundTrips(string value, bool selfEscape, string expected)
+            {
+                var source = new[] { new KeyValuePair<string, string>("Value", value) };
+                var target = new SekvapLanguage { AllowSelfEscape = selfEscape };
+                var result = target.Serialize(Iterate(source));
+
+                Assert.Equal(expected, result);
+                Assert.Equal(source[0], Assert.Single(target.Parse(result)));
+            }
+
+            [Theory]
+            [InlineData(@"a\", "Foo", false, @"Value=a\;Foo=Bar")]
+            [InlineData("a;", "Foo", true, "Value=a;;;Foo=Bar")]
+            [InlineData("a", ";Foo", true, "Value=a;;;Foo=Bar")]
+            public void AmbiguousSeparator_PreservesExplicitKey(string value, string key, bool selfEscape, string expected)
+            {
+                var source = new[]
+                {
+                    new KeyValuePair<string, string>("Value", value),
+                    new KeyValuePair<string, string>(key, "Bar"),
+                };
+                var target = new SekvapLanguage { AllowSelfEscape = selfEscape };
+                var result = target.Serialize(Iterate(source));
+
+                Assert.Equal(expected, result);
+                Assert.Equal("Value", target.Parse(result)[0].Key);
+            }
+
+            [Fact]
+            public void LaterValue_StaysInPlaceOnASinglePass()
+            {
+                bool started = false;
+                IEnumerable<KeyValuePair<string, string>> Items()
+                {
+                    Assert.False(started);
+                    started = true;
+                    yield return new KeyValuePair<string, string>("Foo", "Bar");
+                    yield return new KeyValuePair<string, string>("Value", "Yop");
+                }
+
+                var target = new SekvapLanguage();
+                Assert.Equal(";Foo=Bar;Value=Yop", target.Serialize(Items()));
+            }
+
+            private static IEnumerable<KeyValuePair<string, string>> Iterate(IEnumerable<KeyValuePair<string, string>> source)
+            {
+                foreach (var item in source)
+                {
+                    yield return item;
+                }
             }
         }
 
