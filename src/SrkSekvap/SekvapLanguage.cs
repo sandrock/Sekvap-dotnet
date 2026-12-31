@@ -198,19 +198,53 @@ namespace SrkSekvap
 
             var sb = new StringBuilder();
             int i = 0;
+            string heading = null;
             foreach (var item in values)
             {
-                if (!(i++ == 0 && "Value".Equals(item.Key)))
+                if (i++ == 0 && "Value".Equals(item.Key))
                 {
-                    sb.Append(";");
+                    // The next key can affect how the parser reads the separator.
+                    heading = item.Value ?? string.Empty;
+                    continue;
                 }
 
+                if (heading != null)
+                {
+                    AppendHeading(heading, item.Key, sb);
+                    heading = null;
+                }
+
+                sb.Append(";");
                 EscapeKey(item.Key, sb);
                 sb.Append("=");
                 EscapeValue(item.Value, sb);
             }
 
+            if (heading != null)
+                AppendHeading(heading, null, sb);
+
             return sb.ToString();
+        }
+
+        private void AppendHeading(string value, string nextKey, StringBuilder sb)
+        {
+            bool trailingEscape = !allowSelfEscape && value.EndsWith("\\", StringComparison.Ordinal);
+            bool escapedSeparator = nextKey != null && (allowSelfEscape
+                ? value.EndsWith(";", StringComparison.Ordinal) || nextKey.StartsWith(";", StringComparison.Ordinal)
+                : trailingEscape);
+
+            // Keep the explicit key if the separator would be swallowed or if
+            // the parser would read a doubled '=' as a key separator.
+            if (escapedSeparator || (allowSelfEscape && value.IndexOf('=') >= 0))
+            {
+                sb.Append("Value=");
+                EscapeValue(value, sb);
+                return;
+            }
+
+            EscapeKey(value, sb);
+            if (trailingEscape)
+                sb.Append('\\');
         }
 
         /// <summary>
